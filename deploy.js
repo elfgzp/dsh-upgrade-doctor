@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { sourcePath } from './candidate.js'
 import { promisify, isDeepStrictEqual } from 'node:util'
 import { parse } from 'yaml'
 import {
@@ -21,6 +22,7 @@ import {
   addPackages,
   digest,
   fingerprint,
+  incompatibility,
   inspect,
   json,
   manifest,
@@ -30,7 +32,8 @@ import {
 
 const run = promisify(execFile)
 const files = ['package.json', 'pnpm-lock.yaml', 'node_modules/.modules.yaml', 'node_modules/.pnpm/lock.yaml']
-const managed = /^node_modules\/@deepseek-ai\/dsh-[a-z0-9-]+$/
+const managed = /^node_modules\/(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*$/
+const officialPath = /^node_modules\/@deepseek-ai\/dsh-[a-z0-9-]+$/
 const copy = (from, to) =>
   cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
 
@@ -48,7 +51,7 @@ export function checkDump({ stdout, stderr }, required) {
   return { warnings: stderr.split('\n').filter((s) => s.trim()).length }
 }
 
-async function dumpConfig(dir, required, runtime) {
+export async function probeProfile(dir, runtime) {
   // The launcher reserves "desktop". Give the candidate a disposable launcher home.
   const home = mkdtempSync(join(tmpdir(), 'dsh-doctor-'))
   try {
@@ -69,10 +72,26 @@ async function dumpConfig(dir, required, runtime) {
     }).catch(() => {
       throw Error('Target runtime failed --dump-config')
     })
-    return checkDump(output, required)
+    return output
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+}
+
+async function dumpConfig(dir, required, runtime, repairs = []) {
+  const output = await probeProfile(dir, runtime)
+  if (repairs.length) {
+    const rows = parse(output.stdout, { logLevel: 'error' })
+    for (const { name, entry } of repairs) {
+      if (
+        output.stderr.includes('[' + name + '] patch:') ||
+        (entry &&
+          (!Array.isArray(rows) || rows.filter((row) => row.id === entry && row.name === name).length !== 1))
+      )
+        throw Error('AI repair did not restore plugin row: ' + name)
+    }
+  }
+  return checkDump(output, required)
 }
 
 function packages(dir) {
@@ -156,7 +175,7 @@ function changedFiles(src, trial, stage, plan) {
       throw Error('Unexpected package addition or removal: ' + name)
     if (digest(before) === digest(after)) continue
     if (
-      !managed.test(file) ||
+      !officialPath.test(file) ||
       !existsSync(manifest(stage, name)) ||
       lstatSync(before).isSymbolicLink() ||
       lstatSync(after).isSymbolicLink() ||
@@ -230,15 +249,22 @@ export async function rehearse({
   if (apply && current !== target) throw Error('Upgrade the installed runtime before applying')
   const root = stateRoot(profileDir, target)
   const plan = json(join(root, 'plan.json'))
-  if (plan.target !== target || !/^fetch-[a-zA-Z0-9]+$/.test(plan.folder) || !plan.prepared?.length)
+  const repairs = plan.repairs ?? []
+  if (
+    plan.target !== target ||
+    !Array.isArray(plan.prepared) ||
+    (!plan.prepared.length && !repairs.length) ||
+    (plan.prepared.length && !/^fetch-[a-zA-Z0-9]+$/.test(plan.folder))
+  )
     throw Error('Invalid repair plan')
   if (plan.status !== 'ready') throw Error('Resolve outstanding plugin issues before applying')
-  const expected = inspect({ profileDir, current, target }).issues.map((i) =>
-    i.fixable ? { name: i.name, from: i.version, to: target } : null,
-  )
+  const issues = inspect({ profileDir, current, target }).issues
+  if (issues.some((i) => !i.fixable && !repairs.some((r) => r.status === 'ready' && r.name === i.name)))
+    throw Error('Unresolved plugin issue')
+  const expected = issues.filter((i) => i.fixable).map((i) => ({ name: i.name, from: i.version, to: target }))
   if (fingerprint(profileDir) !== plan.source || !isDeepStrictEqual(expected, plan.prepared))
     throw Error('Profile changed, run prepare again')
-  const stage = join(root, plan.folder)
+  const stage = join(root, plan.folder || 'unused')
   const backup = join(root, 'backup')
   if (apply && existsSync(backup)) throw Error('Existing backup, refusing overwrite')
   return locked(profileDir, async () => {
@@ -261,15 +287,42 @@ export async function rehearse({
       }
       const bundles = json(join(trial, 'package.json')).dsh?.profile?.bundles ?? []
       const specs = expected.map((x) => x.name + '@' + target)
-      await install(trial, specs, profileDir)
+      if (specs.length) await install(trial, specs, profileDir)
       const paths = changedFiles(profileDir, trial, stage, plan)
-      const required = expected.filter((x) => bundles.includes(x.name)).map((x) => x.name)
+      const deps = json(join(profileDir, 'package.json')).dependencies
+      for (const repair of repairs) {
+        const file = 'node_modules/' + repair.name
+        if (
+          repair.status !== 'ready' ||
+          !Object.hasOwn(deps, repair.name) ||
+          !managed.test(file) ||
+          officialPath.test(file) ||
+          !/^repair-[a-zA-Z0-9]+$/.test(repair.folder) ||
+          !repair.files?.length ||
+          paths.includes(file)
+        )
+          throw Error('Invalid AI repair plan')
+        const candidate = join(root, repair.folder, 'candidate')
+        const path = join(trial, file)
+        if (
+          lstatSync(path).isSymbolicLink() ||
+          digest(path) !== repair.before ||
+          digest(join(profileDir, file)) !== repair.before ||
+          digest(candidate) !== repair.after
+        )
+          throw Error('Plugin or repair changed, run repair again')
+        for (const relative of repair.files) copy(sourcePath(candidate, relative), sourcePath(path, relative))
+        if (incompatibility(json(join(path, 'package.json')), target))
+          throw Error('AI repair still incompatible')
+        paths.push(file)
+      }
+      const required = [...expected, ...repairs].filter((x) => bundles.includes(x.name)).map((x) => x.name)
       const entries = paths.map((file) => ({
         file,
         before: digest(join(profileDir, file)),
         after: digest(join(trial, file)),
       }))
-      const result = await dump(trial, required, runtime)
+      const result = await dump(trial, required, runtime, repairs)
       if (
         fingerprint(profileDir) !== plan.source ||
         entries.some((e) => digest(join(trial, e.file)) !== e.after)

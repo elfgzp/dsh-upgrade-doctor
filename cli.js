@@ -4,14 +4,25 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { inspect, prepare, checkVersion } from './doctor.js'
+import { inspect, checkVersion } from './doctor.js'
+import { configure, prepareUpgrade, settings } from './repair.js'
 import { rehearse, rollback } from './deploy.js'
 
-const help = `dsh-upgrade-doctor <check|prepare|verify|apply|rollback> --target VERSION
+const help = `dsh-upgrade-doctor <check|prepare|repair|verify|apply|rollback> --target VERSION
   --profile NAME   default desktop, under DSH_HOME or ~/.dsh
   --current VER    only for check and prepare, e.g. for an offline copy
   --runtime PATH   target CLI for verify, or installed CLI outside macOS Desktop
   --json           machine-readable output
+  repair           launch isolated LLM sessions for failed public plugins
+  --name PACKAGE   limit repair to an installed package
+  --reason TEXT    describe another observed failure for --name
+  --test-file FILE run your acceptance test against that candidate
+  --headless PATH  use this DSH CLI to start the headless LLM
+  --fork           create or reuse a personal fork on validation failure
+  --publish        push verified edits to a new personal branch (implies --fork)
+  --force          request another session even if there is a cached result
+  configure --ai [--fork] [--publish] [--headless PATH] to enable automatic repair
+  configure --off  disable automatic AI sessions, forks and publication
 check only reads manifests. prepare stages compatible official packages.
 verify runs the target launcher in an isolated home. After updating and quitting
 DSH, apply repeats verification and activates the staged plan. rollback restores
@@ -51,17 +62,44 @@ async function main() {
       target: { type: 'string' },
       runtime: { type: 'string' },
       json: { type: 'boolean' },
+      ai: { type: 'boolean' },
+      off: { type: 'boolean' },
+      fork: { type: 'boolean' },
+      publish: { type: 'boolean' },
+      force: { type: 'boolean' },
+      name: { type: 'string' },
+      reason: { type: 'string' },
+      headless: { type: 'string' },
+      'test-file': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   })
   if (v.help) return console.log(help)
   const [command] = positionals
-  if (positionals.length !== 1 || !['check', 'prepare', 'verify', 'apply', 'rollback'].includes(command))
+  if (
+    positionals.length !== 1 ||
+    !['check', 'prepare', 'verify', 'apply', 'rollback', 'configure', 'repair'].includes(command)
+  )
     throw Error(help)
   if (!/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(v.profile)) throw Error('Invalid profile name')
   if (v.current && !['check', 'prepare'].includes(command))
     throw Error('Cannot override current runtime for this operation')
   const profileDir = resolve(process.env.DSH_HOME || resolve(homedir(), '.dsh'), 'profiles', v.profile)
+  if (command === 'configure') {
+    if (!!v.ai === !!v.off) throw Error('Choose --ai or --off')
+    const policy = v.off
+      ? { ai: false }
+      : {
+          ai: true,
+          fork: !!(v.fork || v.publish),
+          publish: !!v.publish,
+          ...(v.headless ? { headless: resolve(v.headless) } : {}),
+        }
+    if (!existsSync(resolve(profileDir, 'package.json'))) throw Error('Profile missing')
+    configure(profileDir, policy)
+    console.log(JSON.stringify(policy))
+    return
+  }
   const target = checkVersion(v.target)
   const opts = { profileDir, target }
   if (command === 'apply' && v.runtime && v.profile === 'desktop' && process.platform === 'darwin') {
@@ -73,7 +111,23 @@ async function main() {
     opts.runtime = v.runtime || (!v.current && installed(v.profile))
     opts.current = v.current || version(opts.runtime)
     if (command === 'check') report = inspect(opts)
-    if (command === 'prepare') report = await prepare(opts)
+    if (command === 'prepare') report = await prepareUpgrade(opts)
+    if (command === 'repair') {
+      if ((v.reason || v['test-file']) && !v.name) throw Error('Use --name with --reason or --test-file')
+      const policy = { ...settings(profileDir), ai: true }
+      if (v.headless) policy.headless = resolve(v.headless)
+      if (v.fork || v.publish) policy.fork = true
+      if (v.publish) policy.publish = true
+      report = await prepareUpgrade({
+        ...opts,
+        name: v.name,
+        reason: v.reason,
+        testFile: v['test-file'] && resolve(v['test-file']),
+        force: v.force,
+        publishLocal: v.publish,
+        policy,
+      })
+    }
     if (command === 'verify' || command === 'apply') {
       if (opts.current !== target) throw Error('The selected runtime does not match --target')
       report = await rehearse({ ...opts, apply: command === 'apply' })
@@ -94,7 +148,19 @@ async function main() {
         ' exempted',
     )
     for (const issue of report.issues)
-      console.log(issue.fixable ? '[official]' : '[manual]', issue.name, issue.reason)
+      if (!report.repairs?.some((r) => r.name === issue.name))
+        console.log(issue.fixable ? '[official]' : '[manual]', issue.name, issue.reason)
+    for (const repair of report.repairs ?? [])
+      console.log(
+        '[AI]',
+        repair.name,
+        repair.status,
+        repair.sessions.join(', '),
+        repair.url ?? repair.branch ?? '',
+        repair.failedAt ?? '',
+        repair.publication ?? '',
+      )
+    if (report.probeFailed) console.log('Runtime probe failed. Check the selected --runtime.')
     console.log(
       report.status || (report.issues.length ? 'conflicts' : 'no declared conflicts'),
       report.prepared ? report.prepared.length + ' staged' : '',

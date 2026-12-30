@@ -1,11 +1,36 @@
 import { isAbsolute } from 'node:path'
 import semver from 'semver'
 
-function publicReport({ current, target, issues, prepared, status, checked, undeclared }) {
+function publicReport({
+  current,
+  target,
+  issues,
+  prepared,
+  status,
+  checked,
+  undeclared,
+  repairs,
+  probeFailed,
+}) {
   return {
     current,
     target,
     status,
+    ...(probeFailed ? { probeFailed: true } : {}),
+    ...(repairs
+      ? {
+          repairs: repairs.map(({ name, status, sessions, repo, branch, url, failedAt, publication }) => ({
+            name,
+            status,
+            sessions,
+            repo,
+            branch,
+            url,
+            failedAt,
+            publication,
+          })),
+        }
+      : {}),
     ...(Array.isArray(undeclared) ? { checked, undeclaredCount: undeclared.length } : {}),
     issues: issues.map(({ name, reason, fixable }) => ({ name, reason, fixable })),
     prepared: prepared.map(({ name, from, to }) => ({ name, from, to })),
@@ -70,7 +95,17 @@ export async function apply(ctx) {
       ])
     const current = getDshRuntimeVersion()
     if (!semver.valid(current) || typeof prepare !== 'function') throw new Error()
-    const run = createChecker({ profileDir, current, prepare, pending })
+    const { prepareUpgrade } = await import('./repair.js')
+    const runtime =
+      process.platform === 'darwin'
+        ? '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
+        : 'dsh'
+    const run = createChecker({
+      profileDir,
+      current,
+      prepare: (opts) => prepareUpgrade({ ...opts, runtime }),
+      pending,
+    })
     class UpgradeDoctor extends TypertRemoteService {
       constructor(scope) {
         super(scope, 'upgradeDoctor')

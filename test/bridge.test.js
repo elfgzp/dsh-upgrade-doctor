@@ -125,6 +125,24 @@ test('Desktop deduplicates download events, ignores stale initial status and dis
       upgradeDoctor: {
         async check(...args) {
           calls.push(args)
+          if (args[1])
+            return {
+              ok: true,
+              value: {
+                ...result,
+                status: 'ready',
+                repairs: [
+                  {
+                    status: 'ready',
+                    name: 'dsh-example',
+                    sessions: ['session-one', 'session-two'],
+                    repo: 'me/example',
+                    branch: 'dsh-fix/testing',
+                  },
+                ],
+                issues: [{ name: 'dsh-example' }],
+              },
+            }
           return { ok: true, value: { ...result, target: args[0] } }
         },
       },
@@ -144,6 +162,10 @@ test('Desktop deduplicates download events, ignores stale initial status and dis
     .children.find((child) => child?.tag === 'button')
     .props.onClick()
   assert.deepEqual(calls[1], [target, true])
+  assert.match(JSON.stringify(page()), /AI 修复/)
+  assert.match(JSON.stringify(page()), /session-two/)
+  assert.match(JSON.stringify(page()), /me\/example/)
+  assert.doesNotMatch(JSON.stringify(page()), /需人工处理/)
   update({ phase: 'available', version: '0.4.1' })
   await tick()
   assert.deepEqual(calls[2], ['0.4.1', false])

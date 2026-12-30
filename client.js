@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
       }
       async function inspect(target, refresh) {
         const serial = ++sequence
-        show({ target, checking: true, message: '正在检查插件兼容性…' })
+        show({ target, checking: true, message: '正在检查插件兼容性，如需 AI 修复可能需要几分钟…' })
         try {
           const response = await service.check(target, refresh)
           if (disposed || serial !== sequence) return
@@ -109,8 +109,12 @@ window.__ModuleLoader__.load({
           () => state,
         )
         const prepared = report?.prepared || []
+        const repairs = report?.repairs || []
+        const ready = repairs.filter((item) => item.status === 'ready')
         const unresolved =
-          report?.issues.filter((issue) => !prepared.some((item) => item.name === issue.name)) || []
+          report?.issues.filter(
+            (issue) => ![...prepared, ...ready].some((item) => item.name === issue.name),
+          ) || []
         return h(
           'section',
           { style: { maxWidth: 720, padding: '20px 24px', lineHeight: 1.65, overflowWrap: 'anywhere' } },
@@ -149,11 +153,54 @@ window.__ModuleLoader__.load({
               },
               '重新检查',
             ),
-          prepared.length > 0 &&
+          report?.probeFailed && h('p', { role: 'alert' }, '启动器检查未完成。请在终端指定 --runtime 复查。'),
+          repairs.length > 0 &&
+            h(
+              'section',
+              { style: { margin: '12px 0', fontSize: 14 } },
+              h('h3', { style: { fontSize: 15, marginBottom: 6 } }, 'AI 修复'),
+              ...repairs.map((item) =>
+                h(
+                  'div',
+                  {
+                    key: item.name,
+                    style: {
+                      padding: '8px 0',
+                      borderBottom: '1px solid color-mix(in srgb, currentColor 12%, transparent)',
+                    },
+                  },
+                  h(
+                    'strong',
+                    null,
+                    item.name +
+                      ' · ' +
+                      ({ ready: '候选已准备', failed: '未通过', manual: '需人工处理' }[item.status] ??
+                        item.status),
+                  ),
+                  item.sessions.length > 0 &&
+                    h(
+                      'div',
+                      { style: { fontSize: 12, opacity: 0.8, userSelect: 'text' } },
+                      '会话 ' + item.sessions.join(' → '),
+                    ),
+                  item.repo &&
+                    h(
+                      'div',
+                      { style: { fontSize: 12, userSelect: 'text' } },
+                      item.repo + ' · ' + item.branch,
+                    ),
+                  item.url && h('div', { style: { fontSize: 12, userSelect: 'text' } }, item.url),
+                  item.failedAt && h('div', null, '停止阶段 · ' + item.failedAt),
+                  item.publication === 'failed' && h('div', null, '已保留本地补丁，发布失败。'),
+                ),
+              ),
+            ),
+          (prepared.length > 0 || ready.length > 0) &&
             h(
               'div',
               null,
-              h('h3', { style: { fontSize: 15, marginBottom: 6 } }, '已准备 ' + prepared.length + ' 个包'),
+              prepared.length > 0 &&
+                h('h3', { style: { fontSize: 15, marginBottom: 6 } }, '已准备 ' + prepared.length + ' 个包'),
               ...prepared.map((p, i) =>
                 h(
                   'div',

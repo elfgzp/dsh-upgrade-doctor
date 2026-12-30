@@ -221,7 +221,7 @@ export async function prepare(options, install = addPackages) {
     changes.every(({ name }) => existsSync(manifest(cached, name)))
   ) {
     for (const { name } of changes) verifyPackage(cached, name, target)
-    if (previous.status === result.status) return result
+    return result
   }
   const dir = await mkdtemp(join(root, 'fetch-'))
   try {
