@@ -1,0 +1,74 @@
+{
+  "name": "dsh-upgrade-doctor",
+  "version": "0.1.0",
+  "description": "Prepare compatible official plugin releases before DeepSeek Harness Desktop updates.",
+  "license": "MIT",
+  "type": "module",
+  "repository": "github:elfgzp/dsh-upgrade-doctor",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "upgrade",
+    "preflight"
+  ],
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg"
+  },
+  "bin": {
+    "dsh-upgrade-doctor": "./cli.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "icon.svg",
+    "doctor.js",
+    "deploy.js",
+    "cli.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.4.0-rc.1"
+  },
+  "dependencies": {
+    "semver": "^7.7.3",
+    "yaml": "^2.9.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-app-boot": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.4.0-rc.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-typert-protocol": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-app-boot": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-remote-access"
+      ]
+    }
+  }
+}
