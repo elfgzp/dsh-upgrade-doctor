@@ -8,9 +8,15 @@ import semver from 'semver'
 
 const run = promisify(execFile)
 const official = new Set(
-  ['attachment', 'subagent-acp', 'subagent-codex', 'user-questions', 'webhook', 'wecom'].map(
-    (suffix) => '@deepseek-ai/dsh-' + suffix,
-  ),
+  [
+    'attachment',
+    'session-auto-resume',
+    'subagent-acp',
+    'subagent-codex',
+    'user-questions',
+    'webhook',
+    'wecom',
+  ].map((suffix) => '@deepseek-ai/dsh-' + suffix),
 )
 
 export function checkVersion(value) {
@@ -24,6 +30,12 @@ export function incompatibility(pkg, target) {
     engine !== undefined
       ? [['engines.dsh', engine]]
       : Object.entries(pkg.peerDependencies ?? {}).filter(([key]) => /^@deepseek-ai\/dsh(?:-|$)/.test(key))
+  // This official bundle pins the runtime modules directly, without a peer range.
+  if (pkg.name === '@deepseek-ai/dsh-session-auto-resume') {
+    for (const [name, version] of Object.entries(pkg.dependencies ?? {})) {
+      if (name.startsWith('@deepseek-ai/dsh-')) rules.push([name, version])
+    }
+  }
   for (const [name, raw] of rules) {
     const range = typeof raw === 'string' ? raw.trim() : ''
     if (/^workspace:[*~^]$/.test(range)) continue

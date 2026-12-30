@@ -114,3 +114,24 @@ test('do not rewrite non-registry official sources or upgrade third party packag
   assert.equal(r.status, 'blocked')
   assert.ok(r.issues.every((i) => !i.fixable))
 })
+
+test('official session-auto-resume pins DSH via dependencies, including the LLM transitives', async (t) => {
+  const opts = fixture(t)
+  const name = '@deepseek-ai/dsh-session-auto-resume'
+  const pkg = { name, version: current, dependencies: { '@deepseek-ai/dsh-llm': current } }
+  put(opts.profileDir, 'package.json', { dependencies: { [name]: current } })
+  put(join(opts.profileDir, 'node_modules', name), 'package.json', pkg)
+  const result = await prepare(opts, async (dir, specs) => {
+    assert.deepEqual(specs, [name + '@' + target])
+    put(join(dir, 'node_modules', name), 'package.json', {
+      name,
+      version: target,
+      dependencies: { '@deepseek-ai/dsh-llm': target },
+    })
+  })
+  assert.equal(result.status, 'ready')
+  assert.equal(incompatibility(pkg, current), null)
+  assert.equal(incompatibility({ ...pkg, name: 'third-party' }, target), null)
+  put(opts.profileDir, 'package.json', { dependencies: { [name]: 'link:../../vendor' } })
+  assert.equal(inspect(opts).issues[0].fixable, false)
+})

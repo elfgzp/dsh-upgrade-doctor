@@ -135,6 +135,12 @@ function compareLocks(src, trial, paths) {
         }
       }
     }
+    // pnpm 12 records versioned package IDs while waiting for skill approval.
+    // Preserve every pending entry. Only its independently verified version may move.
+    if (Array.isArray(data.pendingSkills)) {
+      const ids = new Map([...allowed].map((name) => [name + '@' + json(manifest(base, name)).version, name]))
+      data.pendingSkills = data.pendingSkills.map((id) => (ids.has(id) ? { pending: ids.get(id) } : id))
+    }
     let encoded = JSON.stringify(data)
     for (const name of allowed) {
       const version = json(manifest(base, name)).version

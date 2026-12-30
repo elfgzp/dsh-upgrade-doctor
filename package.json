@@ -1,7 +1,7 @@
 {
   "name": "dsh-upgrade-doctor",
-  "version": "0.2.2",
-  "description": "Prepare compatible official plugin releases before DeepSeek Harness Desktop updates.",
+  "version": "0.2.3",
+  "description": "Check plugin compatibility and stage tested repairs for DeepSeek Harness Desktop and Web updates.",
   "license": "MIT",
   "type": "module",
   "repository": "github:elfgzp/dsh-upgrade-doctor",

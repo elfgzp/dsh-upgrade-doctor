@@ -166,3 +166,30 @@ test('dump exit zero can still mean a lost plugin', () => {
     { warnings: 1 },
   )
 })
+
+test('pnpm 12 keeps the same pending skill approvals across a verified version bump', async (t) => {
+  const opts = await fixture(t)
+  function metadata(dir, version, others = ['local@1.0.0']) {
+    write(join(dir, 'node_modules'), '.modules.yaml', { pendingSkills: [name + '@' + version, ...others] })
+  }
+  metadata(opts.profileDir, current)
+  await rehearse({
+    ...opts,
+    install(dir) {
+      pkg(dir, target)
+      metadata(dir, target)
+    },
+  })
+  for (const changes of [[], ['other@1.0.0'], ['local@1.0.0', 'new@1.0.0']]) {
+    await assert.rejects(
+      rehearse({
+        ...opts,
+        install(dir) {
+          pkg(dir, target)
+          metadata(dir, target, changes)
+        },
+      }),
+      /unrelated lock/,
+    )
+  }
+})
