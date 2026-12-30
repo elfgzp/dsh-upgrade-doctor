@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path'
+import { isAbsolute, dirname } from 'node:path'
 import semver from 'semver'
 
 function publicReport({
@@ -87,7 +87,7 @@ export async function apply(ctx) {
   const profileDir = ctx.profileContext?.dir
   if (!profileDir || !isAbsolute(profileDir)) return
   try {
-    const [{ TypertRemoteService, Remote }, { getDshRuntimeVersion }, { prepare, pending }] =
+    const [{ TypertRemoteService, Remote }, { getDshRuntimeVersion }, { prepare, pending, stateRoot }] =
       await Promise.all([
         import('@deepseek-ai/dsh-typert-protocol'),
         import('@deepseek-ai/dsh-app-boot'),
@@ -96,6 +96,8 @@ export async function apply(ctx) {
     const current = getDshRuntimeVersion()
     if (!semver.valid(current) || typeof prepare !== 'function') throw new Error()
     const { prepareUpgrade } = await import('./repair.js')
+    const { supportLegacyWorkspaces } = await import('./session.js')
+    supportLegacyWorkspaces(ctx, dirname(stateRoot(profileDir, '0.0.0')))
     const runtime =
       process.platform === 'darwin'
         ? '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'

@@ -40,7 +40,8 @@ function fixture(t) {
       cpSync(installed, dir, { recursive: true })
       return { branch: 'fix', repo: 'me/guard', base: 'a'.repeat(40) }
     },
-    ask: async () => {
+    ask: async ({ workspaceRoot }) => {
+      assert.equal(workspaceRoot, join(home, 'upgrade-doctor', 'web', 'workspaces'))
       calls.push('ask')
       return { sessionId: 'session-' + calls.length, text: proposal }
     },

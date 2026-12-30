@@ -112,7 +112,11 @@ async function repairOne(opts, issue, api, root) {
       if (!Object.keys(files).length) throw Error('No public sources')
       const prompt = proposalPrompt({ name, target, reason, entry, files, fallback, failed: failure })
       stage = 'session'
-      const { sessionId, text } = await api.ask({ prompt, cli: policy.headless })
+      const { sessionId, text } = await api.ask({
+        prompt,
+        cli: policy.headless,
+        workspaceRoot: join(dirname(root), 'workspaces'),
+      })
       record.sessions.push(sessionId)
       stage = 'edits'
       const changed = applyProposal(dir, files, text, target)

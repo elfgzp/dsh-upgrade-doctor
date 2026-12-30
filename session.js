@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, writeFile, rm, copyFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, rmdir, copyFile, lstat } from 'node:fs/promises'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const guardPath = fileURLToPath(new URL('./guard.js', import.meta.url))
@@ -129,17 +130,23 @@ function runHeadless({ cli, cwd, overlay, prompt, timeoutMs }) {
 
 export async function askSession({
   prompt,
+  workspaceRoot,
   cli = process.env.DSH_DOCTOR_HEADLESS || 'dsh',
   timeoutMs = 120000,
 }) {
   if (typeof prompt !== 'string' || !prompt.trim() || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
     throw Error('Invalid headless session options')
   }
+  if (typeof workspaceRoot !== 'string' || !isAbsolute(workspaceRoot))
+    throw Error('Missing repair workspace location')
+  await mkdir(workspaceRoot, { recursive: true, mode: 0o700 })
   const dir = await mkdtemp(join(tmpdir(), 'dsh-repair-'))
+  let cwd,
+    keep = false
   try {
-    const cwd = join(dir, 'workspace')
+    // DSH stores the absolute cwd in the session header and revalidates it on every turn.
+    cwd = await mkdtemp(join(workspaceRoot, 'repair-'))
     const overlay = join(dir, 'guard.yml')
-    await mkdir(cwd, { mode: 0o700 })
     // Standalone ESM guard has no Desktop UI dependencies. Headless may run
     // a different release from the Desktop package that launched this session.
     const guard = join(dir, 'guard.mjs')
@@ -147,8 +154,67 @@ export async function askSession({
     await writeFile(overlay, JSON.stringify([{ insert: [{ id: 'upgrade-doctor-guard', name: guard }] }]), {
       mode: 0o600,
     })
-    return await runHeadless({ cli, cwd, overlay, prompt, timeoutMs })
+    const result = await runHeadless({ cli, cwd, overlay, prompt, timeoutMs })
+    keep = true
+    return result
+  } catch (error) {
+    keep = !!error?.sessionId
+    throw error
   } finally {
+    if (cwd && !keep) await rmdir(cwd).catch(() => {})
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+// Older releases removed the recorded cwd along with the temporary guard.
+// Only recover a known local repair, never a user-chosen path or a project directory.
+export function supportLegacyWorkspaces(ctx, root) {
+  let targets, temp
+  try {
+    temp = realpathSync(tmpdir())
+    targets = readdirSync(root, { withFileTypes: true })
+  } catch {
+    return
+  }
+  const repairs = new Set()
+  for (const target of targets) {
+    if (!target.isDirectory() || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(target.name)) continue
+    try {
+      const plan = JSON.parse(readFileSync(join(root, target.name, 'plan.json'), 'utf8'))
+      for (const item of plan.repairs ?? []) {
+        for (const id of item.sessions ?? []) {
+          if (typeof id === 'string' && /^session-[A-Za-z0-9_-]{1,120}$/.test(id)) repairs.add(id)
+        }
+      }
+    } catch {
+      /* No saved plan in this version directory. */
+    }
+  }
+  if (!repairs.size) return
+  ctx.on('working-directory/access', async ({ agent, path, signal }, next) => {
+    const header = agent?.session?.header
+    if (path !== null || signal?.aborted || !repairs.has(header?.id) || typeof header.cwd !== 'string')
+      return next()
+    const parent = dirname(header.cwd)
+    if (
+      dirname(parent) !== temp ||
+      !/^dsh-repair-[A-Za-z0-9]{6}$/.test(basename(parent)) ||
+      header.cwd !== join(parent, 'workspace')
+    )
+      return next()
+    try {
+      await mkdir(parent, { mode: 0o700 }).catch((error) => {
+        if (error.code !== 'EEXIST') throw error
+      })
+      const st = await lstat(parent)
+      if (st.isDirectory() && (!process.getuid || (st.uid === process.getuid() && !(st.mode & 0o077)))) {
+        await mkdir(header.cwd, { mode: 0o700 }).catch((error) => {
+          if (error.code !== 'EEXIST') throw error
+        })
+      }
+    } catch {
+      /* The host reports its normal working-directory error if recovery fails. */
+    }
+    return next()
+  })
 }

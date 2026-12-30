@@ -1,6 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import {
+  realpathSync,
+  readdirSync,
+  mkdtempSync,
+  writeFileSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { askSession } from '../session.js'
@@ -56,24 +64,31 @@ if (mode === 'unready') {
   )
   return {
     cli,
+    workspaceRoot: join(root, 'persistent'),
     checkCleanup() {
-      for (const path of JSON.parse(readFileSync(trace))) assert(!existsSync(path))
+      const [overlay, cwd] = JSON.parse(readFileSync(trace))
+      assert(!existsSync(overlay))
+      if (['unready', 'hang'].includes(mode)) assert(!existsSync(cwd))
+      else {
+        assert(cwd.startsWith(join(realpathSync(root), 'persistent', 'repair-')))
+        assert.deepEqual(readdirSync(cwd), [])
+      }
     },
   }
 }
 
 test('new read-only headless session receives stdin only after guard startup', async (t) => {
-  const { cli, checkCleanup } = fixture(t, 'success')
-  const result = await askSession({ cli, prompt: 'repair prompt', timeoutMs: 5000 })
+  const { cli, checkCleanup, workspaceRoot } = fixture(t, 'success')
+  const result = await askSession({ cli, workspaceRoot, prompt: 'repair prompt', timeoutMs: 5000 })
   assert.deepEqual(result, { sessionId: 'session-943c7b07-9b99-493f-b2f0-fdb381c1e37b', text: '{"ok":true}' })
   checkCleanup()
 })
 
 for (const mode of ['failure', 'missing', 'mismatch', 'unready', 'tool', 'hang']) {
   test('headless rejects ' + mode + ' without leaking model output or diagnostics', async (t) => {
-    const { cli, checkCleanup } = fixture(t, mode)
+    const { cli, checkCleanup, workspaceRoot } = fixture(t, mode)
     await assert.rejects(
-      askSession({ cli, prompt: 'repair prompt', timeoutMs: mode === 'hang' ? 800 : 5000 }),
+      askSession({ cli, workspaceRoot, prompt: 'repair prompt', timeoutMs: mode === 'hang' ? 800 : 5000 }),
       (error) => {
         assert.doesNotMatch(error.message, /private|prompt|ok|42/)
         if (mode === 'hang') assert.match(error.message, /timed out/)
@@ -87,14 +102,18 @@ for (const mode of ['failure', 'missing', 'mismatch', 'unready', 'tool', 'hang']
 
 test('missing CLI never leaks local paths in diagnostics', async () => {
   await assert.rejects(
-    askSession({ cli: join(tmpdir(), 'missing-upgrade-doctor-cli', 'dsh'), prompt: 'offline fixture' }),
+    askSession({
+      workspaceRoot: tmpdir(),
+      cli: join(tmpdir(), 'missing-upgrade-doctor-cli', 'dsh'),
+      prompt: 'offline fixture',
+    }),
     { message: 'Unable to launch headless CLI' },
   )
 })
 
 test('failed runs preserve only the validated session id for the conversation link', async (t) => {
-  const { cli, checkCleanup } = fixture(t, 'missing')
-  await assert.rejects(askSession({ cli, prompt: 'repair prompt' }), (error) => {
+  const { cli, checkCleanup, workspaceRoot } = fixture(t, 'missing')
+  await assert.rejects(askSession({ cli, workspaceRoot, prompt: 'repair prompt' }), (error) => {
     assert.equal(error.sessionId, 'session-943c7b07-9b99-493f-b2f0-fdb381c1e37b')
     assert.doesNotMatch(error.message, /private|prompt|thoughts/)
     return true
