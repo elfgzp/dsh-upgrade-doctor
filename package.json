@@ -1,6 +1,6 @@
 {
   "name": "dsh-upgrade-doctor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Prepare compatible official plugin releases before DeepSeek Harness Desktop updates.",
   "license": "MIT",
   "type": "module",
@@ -70,6 +70,9 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-api-remote-access"

@@ -91,3 +91,13 @@ test('missing CLI never leaks local paths in diagnostics', async () => {
     { message: 'Unable to launch headless CLI' },
   )
 })
+
+test('failed runs preserve only the validated session id for the conversation link', async (t) => {
+  const { cli, checkCleanup } = fixture(t, 'missing')
+  await assert.rejects(askSession({ cli, prompt: 'repair prompt' }), (error) => {
+    assert.equal(error.sessionId, 'session-943c7b07-9b99-493f-b2f0-fdb381c1e37b')
+    assert.doesNotMatch(error.message, /private|prompt|thoughts/)
+    return true
+  })
+  checkCleanup()
+})

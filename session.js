@@ -117,10 +117,12 @@ function runHeadless({ cli, cwd, overlay, prompt, timeoutMs }) {
     child.once('close', (code) => {
       clearTimeout(timeout)
       consume(buffer)
-      if (failure) reject(failure)
-      else if (!ready) reject(Error('Headless tool guard failed to activate'))
-      else if (code !== 0 || !final) reject(Error('Headless session did not complete'))
-      else resolve(final)
+      if (!ready) failure ??= Error('Headless tool guard failed to activate')
+      if (code !== 0 || !final) failure ??= Error('Headless session did not complete')
+      if (failure) {
+        if (sessionId) failure.sessionId = sessionId
+        reject(failure)
+      } else resolve(final)
     })
   })
 }

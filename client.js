@@ -34,6 +34,20 @@ window.__ModuleLoader__.load({
     }
     const failure = '检查未完成，请稍后重试或使用命令行。'
 
+    // sessions.refresh has no signal argument. A slow catalog must not lock the panel.
+    async function refreshCatalog(sessions, signal) {
+      let cancel
+      const aborted = new Promise((_, reject) => {
+        cancel = () => reject(signal.reason)
+        signal.addEventListener('abort', cancel, { once: true })
+      })
+      try {
+        await Promise.race([sessions.refresh(), aborted])
+      } finally {
+        signal.removeEventListener('abort', cancel)
+      }
+    }
+
     async function apply(ctx) {
       const desktop = window.dshDesktop
       const bridge = desktop?.protocolVersion === 1 ? desktop.updates : undefined
@@ -103,11 +117,72 @@ window.__ModuleLoader__.load({
         seen.add(version)
         void inspect(version, false)
       }
-      function Page() {
+      function Page({ close } = {}) {
         const { message, target, report, checking, pending } = React.useSyncExternalStore(
           subscribe,
           () => state,
         )
+        const opening = React.useRef(null)
+        const [link, setLink] = React.useState({})
+        React.useEffect(() => {
+          setLink({})
+          return () => {
+            opening.current?.abort()
+            opening.current = null
+          }
+        }, [report])
+
+        async function openRepair(sessionId) {
+          if (opening.current || disposed) return
+          const request = new AbortController()
+          opening.current = request
+          setLink({ opening: sessionId })
+          let message = '无法打开修复对话，请稍后重试或复制会话 ID 查找。'
+          try {
+            const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])
+            const sessions = ctx.get('sessions')
+            const archived = () =>
+              ctx.get('workspaces').list.getSnapshot().archivedSessionIds.includes(sessionId)
+            const listed = () => sessions.list.getSnapshot().ids.includes(sessionId)
+            // Headless sessions can be written by a different process between catalog updates.
+            if (!listed()) await refreshCatalog(sessions, signal)
+            signal.throwIfAborted()
+            if (disposed || request.signal.aborted) return
+            if (archived()) {
+              message = '这条修复对话已归档，请先在会话列表中取消归档。'
+              throw Error()
+            }
+            if (!listed()) {
+              message = '当前列表中未找到修复对话，可能尚未同步。请重试或复制会话 ID 查找。'
+              throw Error()
+            }
+            await sessions.using(
+              sessionId,
+              {
+                source: 'controllerOperation',
+                signal,
+              },
+              (ref) => {
+                signal.throwIfAborted()
+                if (disposed) return
+                if (
+                  ref.sessionId !== sessionId ||
+                  ref.binding.session.getSnapshot().openState !== 'open' ||
+                  archived()
+                )
+                  throw Error()
+                ctx.get('uiWorkspace').openSession(sessionId)
+                if (!(sessions.retainInfo(sessionId).getSnapshot().retainedBy.mainView > 0)) throw Error()
+                setLink({})
+                close?.()
+              },
+            )
+          } catch {
+            if (!disposed && !request.signal.aborted) setLink({ failed: sessionId, message })
+          } finally {
+            if (opening.current === request) opening.current = null
+          }
+        }
         const prepared = report?.prepared || []
         const repairs = report?.repairs || []
         const ready = repairs.filter((item) => item.status === 'ready')
@@ -177,12 +252,50 @@ window.__ModuleLoader__.load({
                       ({ ready: '候选已准备', failed: '未通过', manual: '需人工处理' }[item.status] ??
                         item.status),
                   ),
-                  item.sessions.length > 0 &&
-                    h(
+                  ...(item.sessions || []).map((sessionId, index) => {
+                    if (typeof sessionId !== 'string' || !/^session-[A-Za-z0-9_-]{1,120}$/.test(sessionId))
+                      return null
+                    const label =
+                      item.sessions.length === 1
+                        ? '打开修复对话'
+                        : index === 0
+                          ? '打开首次修复对话'
+                          : '打开 Fork 修复对话'
+                    return h(
                       'div',
-                      { style: { fontSize: 12, opacity: 0.8, userSelect: 'text' } },
-                      '会话 ' + item.sessions.join(' → '),
-                    ),
+                      { key: sessionId, style: { margin: '8px 0' } },
+                      h(
+                        'div',
+                        {
+                          style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 10px' },
+                        },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            disabled: !!link.opening,
+                            onClick: () => openRepair(sessionId),
+                            title: item.name + ' · ' + sessionId,
+                            style: {
+                              font: 'inherit',
+                              fontSize: 13,
+                              fontWeight: 550,
+                              padding: '5px 11px',
+                              borderRadius: 8,
+                              cursor: link.opening ? 'wait' : 'pointer',
+                              color: 'inherit',
+                              border: '1px solid color-mix(in srgb, currentColor 20%, transparent)',
+                              background: 'color-mix(in srgb, currentColor 6%, transparent)',
+                            },
+                          },
+                          link.opening === sessionId ? '正在打开…' : label,
+                        ),
+                        h('span', { style: { fontSize: 12, opacity: 0.72, userSelect: 'text' } }, sessionId),
+                      ),
+                      link.failed === sessionId &&
+                        h('div', { role: 'alert', style: { fontSize: 13, marginTop: 4 } }, link.message),
+                    )
+                  }),
                   item.repo &&
                     h(
                       'div',

@@ -98,6 +98,9 @@ test('Desktop deduplicates download events, ignores stale initial status and dis
         plugin = module.factory(() => ({
           createElement: (tag, props, ...children) => ({ tag, props, children }),
           useSyncExternalStore: (_, read) => read(),
+          useEffect() {},
+          useState: (initial) => [initial, () => {}],
+          useRef: (initial) => ({ current: initial }),
         }))
       },
     },

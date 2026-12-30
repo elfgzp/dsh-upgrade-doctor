@@ -166,6 +166,12 @@ async function repairOne(opts, issue, api, root) {
       return record
     } catch (error) {
       // Session availability and account failures are not code failures.
+      if (
+        stage === 'session' &&
+        typeof error?.sessionId === 'string' &&
+        /^session-[A-Za-z0-9_-]{1,120}$/.test(error.sessionId)
+      )
+        record.sessions.push(error.sessionId)
       record.status = 'failed'
       record.failedAt = stage
       failure =

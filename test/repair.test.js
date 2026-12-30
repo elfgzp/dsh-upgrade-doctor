@@ -166,3 +166,14 @@ test('deny traversal, edits outside shared snippets and bare compatibility bypas
   )
   assert.equal(existsSync(join(installed, 'evil.js')), false)
 })
+
+test('failed repair links to the session that actually started', async (t) => {
+  const { opts, deps } = fixture(t)
+  deps.ask = async () => {
+    throw Object.assign(Error('private'), { sessionId: 'session-interrupted' })
+  }
+  const report = await prepareUpgrade(opts, deps)
+  assert.equal(report.repairs[0].status, 'failed')
+  assert.deepEqual(report.repairs[0].sessions, ['session-interrupted'])
+  assert.doesNotMatch(JSON.stringify(report), /private/)
+})
